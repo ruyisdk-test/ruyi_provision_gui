@@ -1,0 +1,22 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+ruyi-gui-provision
+
+# Test files
+test_log.txt
+*.log
+
+# Cache directories
+cache/
+*.cache
+
+# IDE specific
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
