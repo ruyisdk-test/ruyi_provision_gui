@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"ruyi-gui-provision/devices"
 	"ruyi-gui-provision/provision"
 )
 
@@ -458,7 +459,7 @@ type Step2StorageSelection struct {
 	statusLabel   *widget.Label
 	wizard        *Wizard
 	state         *WizardState
-	detectedDevices []provision.Device
+	detectedDevices []devices.Device
 }
 
 func NewStep2StorageSelection(wizard *Wizard, state *WizardState) *Step2StorageSelection {
@@ -502,26 +503,32 @@ func (s *Step2StorageSelection) detectDevices() {
 	s.deviceSelect.ClearSelected()
 	s.detectedDevices = nil
 
-	devices, err := provision.ListStorageDevices()
+	detector := devices.NewDetector()
+	detectedDevices, err := detector.DetectDevices()
 	if err != nil {
 		s.statusLabel.SetText("Detection failed: " + err.Error())
 		return
 	}
 
-	if len(devices) == 0 {
+	if len(detectedDevices) == 0 {
 		s.statusLabel.SetText("No storage devices detected. Please insert an SD card or USB drive.")
 		return
 	}
 
-	s.detectedDevices = devices
-	opts := make([]string, len(devices))
-	for i, dev := range devices {
+	s.detectedDevices = detectedDevices
+	opts := make([]string, len(detectedDevices))
+	for i, dev := range detectedDevices {
 		opts[i] = fmt.Sprintf("%s - %s", dev.DevicePath(), dev.DisplayName())
 	}
 	s.deviceSelect.SetOptions(opts)
 	s.deviceSelect.SetSelected(opts[0])
 
-	s.statusLabel.SetText(fmt.Sprintf("Detected %d device(s). Select target for flashing.", len(devices)))
+	// Also populate the path entry
+	if len(detectedDevices) > 0 {
+		s.pathEntry.SetText(detectedDevices[0].DevicePath())
+	}
+
+	s.statusLabel.SetText(fmt.Sprintf("Detected %d device(s). Select target for flashing.", len(detectedDevices)))
 }
 
 func (s *Step2StorageSelection) onDeviceSelected(selected string) {

@@ -260,8 +260,8 @@ func BuildHostBlkdevMap(basePath string, partitionKinds []string) map[string]str
 	if len(basePath) >= 9 && basePath[:5] == "/dev/" && basePath[5:9] == "nvme" {
 		suffix = "p"
 	}
-	// Check if it's a Windows path
-	if IsWindowsDevicePath(basePath) {
+	// Check if it's a Windows path (starts with \\.\)
+	if len(basePath) >= 7 && basePath[:4] == "\\\\.\\" {
 		suffix = "-part"
 	}
 	for i, kind := range partitionKinds {
