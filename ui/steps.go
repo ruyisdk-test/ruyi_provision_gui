@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 	"log"
-	"runtime"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -451,11 +451,14 @@ func (s *Step1DeviceSelection) Validate() error {
 
 // Step2StorageSelection Step 2: Storage device selection
 type Step2StorageSelection struct {
-	pathEntry    *widget.Entry
-	browseBtn    *widget.Button
-	statusLabel  *widget.Label
-	wizard       *Wizard
-	state        *WizardState
+	deviceSelect  *widget.Select
+	pathEntry     *widget.Entry
+	detectBtn     *widget.Button
+	refreshBtn    *widget.Button
+	statusLabel   *widget.Label
+	wizard        *Wizard
+	state         *WizardState
+	detectedDevices []provision.Device
 }
 
 func NewStep2StorageSelection(wizard *Wizard, state *WizardState) *Step2StorageSelection {
@@ -468,6 +471,11 @@ func NewStep2StorageSelection(wizard *Wizard, state *WizardState) *Step2StorageS
 }
 
 func (s *Step2StorageSelection) initUI() {
+	s.deviceSelect = widget.NewSelect([]string{}, func(selected string) {
+		s.onDeviceSelected(selected)
+	})
+	s.deviceSelect.PlaceHolder = "Select a storage device"
+
 	s.pathEntry = widget.NewEntry()
 	s.pathEntry.SetPlaceHolder(provision.GetDevicePlaceholder())
 	s.pathEntry.OnChanged = func(_ string) {
@@ -476,30 +484,64 @@ func (s *Step2StorageSelection) initUI() {
 		}
 	}
 
-	s.browseBtn = widget.NewButton(provision.GetDetectDeviceButtonText(), func() {
-		devices := provision.ListBlockDevices()
-		if len(devices) == 0 {
-			if runtime.GOOS == "windows" {
-				s.statusLabel.SetText("No disks detected. Enter path manually (e.g., \\\\.\\PhysicalDrive1)")
-			} else {
-				s.statusLabel.SetText("No block devices detected. Enter path manually (e.g. /dev/sdb)")
-			}
-			return
-		}
-		opts := devices
-		s.pathEntry.SetText(opts[0])
-		if len(opts) > 1 {
-			s.statusLabel.SetText(fmt.Sprintf("Detected: %v. First one selected. You can edit.", opts))
-		} else {
-			s.statusLabel.SetText("Detected device filled in.")
-		}
-		if s.wizard != nil {
-			s.wizard.UpdateNextButton()
-		}
+	s.detectBtn = widget.NewButton("Detect Storage Devices", func() {
+		s.detectDevices()
+	})
+
+	s.refreshBtn = widget.NewButton("Refresh", func() {
+		s.detectDevices()
 	})
 
 	s.statusLabel = widget.NewLabel(provision.GetDeviceDescription())
 	s.statusLabel.Wrapping = fyne.TextWrapWord
+}
+
+func (s *Step2StorageSelection) detectDevices() {
+	s.statusLabel.SetText("Detecting storage devices...")
+	s.deviceSelect.SetOptions([]string{})
+	s.deviceSelect.ClearSelected()
+	s.detectedDevices = nil
+
+	devices, err := provision.ListStorageDevices()
+	if err != nil {
+		s.statusLabel.SetText("Detection failed: " + err.Error())
+		return
+	}
+
+	if len(devices) == 0 {
+		s.statusLabel.SetText("No storage devices detected. Please insert an SD card or USB drive.")
+		return
+	}
+
+	s.detectedDevices = devices
+	opts := make([]string, len(devices))
+	for i, dev := range devices {
+		opts[i] = fmt.Sprintf("%s - %s", dev.DevicePath(), dev.DisplayName())
+	}
+	s.deviceSelect.SetOptions(opts)
+	s.deviceSelect.SetSelected(opts[0])
+
+	s.statusLabel.SetText(fmt.Sprintf("Detected %d device(s). Select target for flashing.", len(devices)))
+}
+
+func (s *Step2StorageSelection) onDeviceSelected(selected string) {
+	if selected == "" {
+		s.pathEntry.SetText("")
+		return
+	}
+
+	// Extract device path from the selection (format: "path - display name")
+	for i, c := range selected {
+		if c == '-' {
+			devicePath := strings.TrimSpace(selected[:i])
+			s.pathEntry.SetText(devicePath)
+			break
+		}
+	}
+
+	if s.wizard != nil {
+		s.wizard.UpdateNextButton()
+	}
 }
 
 func (s *Step2StorageSelection) GetTitle() string {
@@ -508,9 +550,15 @@ func (s *Step2StorageSelection) GetTitle() string {
 
 func (s *Step2StorageSelection) GetContent() fyne.CanvasObject {
 	return container.NewVBox(
-		descriptionLabel(provision.GetDeviceDescription()),
+		descriptionLabel("Select the target storage device (SD card, USB drive) for flashing."),
 		stepGap(),
-		container.NewBorder(nil, nil, nil, s.browseBtn, s.pathEntry),
+		widget.NewLabel("Detected devices:"),
+		s.deviceSelect,
+		stepGap(),
+		container.NewHBox(s.detectBtn, s.refreshBtn),
+		stepGap(),
+		widget.NewLabel("Or enter device path manually:"),
+		s.pathEntry,
 		stepGap(),
 		s.statusLabel,
 	)
@@ -531,7 +579,18 @@ func (s *Step2StorageSelection) OnNext() {
 	}
 }
 
-func (s *Step2StorageSelection) OnBack() {}
+func (s *Step2StorageSelection) OnBack() {
+	// Clear selection when going back
+	s.deviceSelect.ClearSelected()
+	s.pathEntry.SetText("")
+}
+
+func (s *Step2StorageSelection) OnShow() {
+	// Auto-detect devices when step is shown
+	if len(s.detectedDevices) == 0 {
+		s.detectDevices()
+	}
+}
 
 func (s *Step2StorageSelection) Validate() error {
 	path := s.pathEntry.Text

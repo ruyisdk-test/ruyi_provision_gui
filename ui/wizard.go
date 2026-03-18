@@ -20,6 +20,12 @@ type WizardStep interface {
 	Validate() error
 }
 
+// StepWithShow is an optional interface for steps that need to be notified when shown
+type StepWithShow interface {
+	WizardStep
+	OnShow()
+}
+
 // Wizard is the step-by-step wizard component
 type Wizard struct {
 	window      fyne.Window
@@ -132,6 +138,11 @@ func (w *Wizard) showStep(index int) {
 	stepContent := step.GetContent()
 	w.content.SetContent(stepContent)
 	w.content.Refresh()
+
+	// Call OnShow if step implements it
+	if stepWithShow, ok := step.(StepWithShow); ok {
+		stepWithShow.OnShow()
+	}
 
 	if index == 0 {
 		w.backBtn.Disable()
