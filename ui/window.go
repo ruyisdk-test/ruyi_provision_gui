@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"log"
 	"fyne.io/fyne/v2"
 )
 
@@ -56,6 +57,9 @@ func (mw *MainWindow) initWizard() {
 func (m *MainWindow) onFinish(preview *Step3Preview) {
 	// Update preview with latest state before run
 	preview.updatePreview()
+
+	log.Printf("onFinish called - BlockDevicePath=%s, DeviceID=%s",
+		preview.state.BlockDevicePath, preview.state.DeviceID)
 
 	RunProvisionAsync(m.wizard, preview, m.window)
 }

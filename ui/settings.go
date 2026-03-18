@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
-	"runtime"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -27,7 +26,7 @@ var GlobalSettings = &ProvisionSettings{
 	RepoURL:    "",
 	RepoBranch: "main",
 	CacheDir:   "",
-	SkipFlash:  runtime.GOOS == "windows", // Default to skip-flash on Windows
+	SkipFlash:  false, // Default to enable flashing on all platforms
 }
 
 func initSettings() {
@@ -65,13 +64,6 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 		GlobalSettings.SkipFlash = checked
 	})
 	skipFlashCheck.SetChecked(GlobalSettings.SkipFlash)
-
-	// On Windows, default to skip-flash and show a warning
-	var flashWarningLabel *widget.Label
-	if runtime.GOOS == "windows" {
-		flashWarningLabel = widget.NewLabel("Note: Direct flashing is not supported on Windows. Use this mode to download images, then write them with balenaEtcher or Rufus.")
-		flashWarningLabel.Wrapping = fyne.TextWrapWord
-	}
 
 	browseBtn := widget.NewButton("Browse repo directory...", func() {
 		d := dialog.NewFolderOpen(func(uri fyne.ListableURI, err error) {
@@ -132,7 +124,7 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 		repoDirEntry.SetText(DefaultRepoDir())
 		repoURLEntry.SetText("")
 		repoBranchEntry.SetText("main")
-		skipFlashCheck.SetChecked(true)
+		skipFlashCheck.SetChecked(false)
 		fontScaleSlider.SetValue(1.0)
 		uiScaleSlider.SetValue(1.0)
 		fontScaleLabel.SetText("Font size: 1.0")
@@ -155,20 +147,6 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 		repoBranchEntry,
 		skipFlashCheck,
 	))
-
-	// Add Windows-specific warning
-	if runtime.GOOS == "windows" {
-		repoCard = widget.NewCard("", "Provision repository", container.NewVBox(
-			widget.NewLabel("Repo directory (ruyi repo):"),
-			container.NewBorder(nil, nil, nil, browseBtn, repoDirEntry),
-			widget.NewLabel("Repo URL (optional, for initial clone):"),
-			repoURLEntry,
-			widget.NewLabel("Branch:"),
-			repoBranchEntry,
-			skipFlashCheck,
-			flashWarningLabel,
-		))
-	}
 
 	uiCard := widget.NewCard("", "UI settings", container.NewVBox(
 		fontScaleLabel,

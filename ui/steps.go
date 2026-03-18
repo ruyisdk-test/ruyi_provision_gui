@@ -643,12 +643,33 @@ func (s *Step3Preview) updatePreview() {
 		flashNote = "Download and unpack only, no flashing"
 	}
 
+	// Handle empty values
+	deviceName := s.state.DeviceName
+	if deviceName == "" {
+		deviceName = "Not selected"
+	}
+
+	variantName := s.state.VariantName
+	if variantName == "" {
+		variantName = "Not selected"
+	}
+
+	comboName := s.state.ComboName
+	if comboName == "" {
+		comboName = "Not selected"
+	}
+
+	targetPath := s.state.BlockDevicePath
+	if targetPath == "" {
+		targetPath = "Not selected"
+	}
+
 	s.previewText.Segments = []widget.RichTextSegment{
 		&widget.TextSegment{Style: widget.RichTextStyleSubHeading, Text: "Flashing Preview\n\n"},
-		&widget.TextSegment{Text: fmt.Sprintf("Device: %s\n", s.state.DeviceName)},
-		&widget.TextSegment{Text: fmt.Sprintf("Variant: %s\n", s.state.VariantName)},
-		&widget.TextSegment{Text: fmt.Sprintf("System: %s\n", s.state.ComboName)},
-		&widget.TextSegment{Text: fmt.Sprintf("Target: %s\n", s.state.BlockDevicePath)},
+		&widget.TextSegment{Text: fmt.Sprintf("Device: %s\n", deviceName)},
+		&widget.TextSegment{Text: fmt.Sprintf("Variant: %s\n", variantName)},
+		&widget.TextSegment{Text: fmt.Sprintf("System: %s\n", comboName)},
+		&widget.TextSegment{Text: fmt.Sprintf("Target: %s\n", targetPath)},
 		&widget.TextSegment{Text: fmt.Sprintf("Mode: %s\n", flashNote)},
 	}
 	s.previewText.Refresh()
@@ -679,12 +700,23 @@ func (s *Step3Preview) OnNext() {
 
 func (s *Step3Preview) OnBack() {}
 
+func (s *Step3Preview) OnShow() {
+	// Update preview when step is shown
+	s.updatePreview()
+	// Hide progress elements initially
+	s.progressBar.Hide()
+	s.progressLab.Hide()
+}
+
 func (s *Step3Preview) Validate() error {
 	return nil
 }
 
 func (s *Step3Preview) RunProvision() error {
 	blkdevMap := provision.BuildHostBlkdevMap(s.state.BlockDevicePath, s.state.PartitionKinds)
+
+	log.Printf("RunProvision: BlockDevicePath=%s, PartitionKinds=%v, blkdevMap=%v",
+		s.state.BlockDevicePath, s.state.PartitionKinds, blkdevMap)
 
 	opts := &provision.FlowOptions{
 		RepoDir:       GlobalSettings.RepoDir,
@@ -693,6 +725,19 @@ func (s *Step3Preview) RunProvision() error {
 		CacheDir:      GlobalSettings.CacheDir,
 		SkipFlash:     GlobalSettings.SkipFlash,
 		HostBlkdevMap: blkdevMap,
+		OnProgress: func(current, total int64) {
+			// Update progress bar
+			if total > 0 {
+				progress := float64(current) / float64(total)
+				s.progressBar.SetValue(progress)
+				s.progressBar.Refresh()
+			}
+		},
+		OnStatus: func(status string) {
+			// Update status label
+			s.progressLab.SetText(status)
+			s.progressLab.Refresh()
+		},
 	}
 
 	sel := &provision.Selection{
@@ -701,27 +746,39 @@ func (s *Step3Preview) RunProvision() error {
 		ComboID:   s.state.ComboID,
 	}
 
+	log.Printf("Calling RunFlowWithSelection...")
 	return provision.RunFlowWithSelection(opts, sel)
 }
 
 // RunProvisionAsync runs provision in background and shows progress.
 func RunProvisionAsync(wizard *Wizard, preview *Step3Preview, window fyne.Window) {
+	log.Printf("RunProvisionAsync called")
+
+	// Show progress elements
 	preview.progressBar.Show()
 	preview.progressBar.SetValue(0)
+	preview.progressBar.Refresh()
 	preview.progressLab.Show()
-	preview.progressLab.SetText("Running...")
+	preview.progressLab.SetText("Starting...")
+	preview.progressLab.Refresh()
 
 	go func() {
+		log.Printf("Starting provision in goroutine")
 		err := preview.RunProvision()
-		// Must update UI on main thread
+
+		// Update UI on completion
 		if err != nil {
 			log.Printf("Provision error: %v", err)
+			preview.progressLab.SetText("Error: " + err.Error())
+			preview.progressLab.Refresh()
 			dialog.ShowError(err, window)
 		} else {
-			dialog.ShowInformation("Done", "Provision completed successfully.", window)
+			preview.progressLab.SetText("Done!")
+			preview.progressLab.Refresh()
+			dialog.ShowInformation("Done", "Provision completed successfully!", window)
 		}
 		preview.progressBar.SetValue(1)
-		preview.progressLab.SetText("Done")
+		preview.progressBar.Refresh()
 	}()
 }
 

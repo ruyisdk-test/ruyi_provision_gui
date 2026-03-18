@@ -16,6 +16,8 @@ type FlowOptions struct {
 	SkipFlash     bool
 	HostBlkdevMap map[string]string
 	LangCode      string
+	OnProgress    func(current, total int64)
+	OnStatus      func(string)
 }
 
 // Selection holds the GUI-selected device, variant, and image-combo.
@@ -165,7 +167,7 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 		for _, ps := range pkgStrats {
 			installRoot := GlobalBlobInstallRoot(opts.CacheDir, ps.pkg.NameForInstallation())
 			imgPaths := MakePkgPartMap(installRoot, ps.pkg.Provisionable.PartitionMap)
-			code, err := ps.str.Flash(imgPaths, opts.HostBlkdevMap)
+			code, err := ps.str.FlashWithProgress(imgPaths, opts.HostBlkdevMap, opts.OnProgress, opts.OnStatus)
 			if err != nil {
 				return fmt.Errorf("§12 flash: %w", err)
 			}

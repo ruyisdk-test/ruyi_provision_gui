@@ -118,12 +118,38 @@ function Get-PhysicalSD {
 
 #endregion
 
+# Convert device object to snake_case for JSON marshaling
+function ConvertTo-SnakeCaseObject {
+    param([PSCustomObject]$InputObject)
+
+    return [PSCustomObject]@{
+        device_id    = $InputObject.DeviceID
+        disk_number  = $InputObject.DiskNumber
+        size         = $InputObject.Size
+        size_gb      = $InputObject.SizeGB
+        model        = $InputObject.Model
+        media_type   = $InputObject.MediaType
+        drive_letter = if ($InputObject.DriveLetter) { $InputObject.DriveLetter } else { "" }
+        volume_name  = if ($InputObject.VolumeName) { $InputObject.VolumeName } else { "" }
+        file_system  = if ($InputObject.FileSystem) { $InputObject.FileSystem } else { "" }
+        is_sd_card   = $InputObject.IsSDCard
+    }
+}
+
 # Main entry point
 if ($AsJson) {
     $devices = Get-PhysicalSD
     if ($null -eq $devices -or $devices.Count -eq 0) {
         Write-Output "[]"
     } else {
-        $devices | ConvertTo-Json -Depth 3
+        # Convert to snake_case objects
+        $snakeDevices = $devices | ForEach-Object { ConvertTo-SnakeCaseObject -InputObject $_ }
+        $json = $snakeDevices | ConvertTo-Json -Depth 3
+        if ($json -notmatch '^\s*\[') {
+            # Single object, wrap in array
+            Write-Output "[$json]"
+        } else {
+            Write-Output $json
+        }
     }
 }

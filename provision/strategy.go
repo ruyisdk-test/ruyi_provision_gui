@@ -97,13 +97,20 @@ func (d *StrategyDecl) Pretend(imgPaths, blkdevPaths PartitionMapDecl) []string 
 
 // Flash runs dd or fastboot.
 func (d *StrategyDecl) Flash(imgPaths, blkdevPaths PartitionMapDecl) (int, error) {
+	return d_flash(d, imgPaths, blkdevPaths, nil, nil)
+}
+
+// FlashWithProgress runs dd or fastboot with progress callbacks.
+func (d *StrategyDecl) FlashWithProgress(imgPaths, blkdevPaths PartitionMapDecl,
+	onProgress func(current, total int64), onStatus func(string)) (int, error) {
+	return d_flash(d, imgPaths, blkdevPaths, onProgress, onStatus)
+}
+
+// d_flash is the internal implementation of flash.
+func d_flash(d *StrategyDecl, imgPaths, blkdevPaths PartitionMapDecl,
+	onProgress func(current, total int64), onStatus func(string)) (int, error) {
 	if d == nil {
 		return 1, fmt.Errorf("no strategy")
-	}
-
-	// Windows doesn't support direct dd/fastboot flashing
-	if runtime.GOOS == "windows" {
-		return 1, fmt.Errorf("direct flashing is not supported on Windows. Please enable 'Skip actual flashing' in settings and use a tool like Rufus or balenaEtcher to write the image to the disk manually")
 	}
 
 	for part, img := range imgPaths {
@@ -111,20 +118,56 @@ func (d *StrategyDecl) Flash(imgPaths, blkdevPaths PartitionMapDecl) (int, error
 		if blk == "" {
 			continue
 		}
-		var cmd *exec.Cmd
+
+		// Handle fastboot strategy
 		if len(d.NeedCmd) > 0 && d.NeedCmd[0] == "fastboot" {
-			cmd = exec.Command("fastboot", "flash", part, img)
-		} else {
-			cmd = exec.Command("dd", "if="+img, "of="+blk, "bs=4M", "status=progress")
-		}
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		err := cmd.Run()
-		if err != nil {
-			if exit, ok := err.(*exec.ExitError); ok {
-				return exit.ExitCode(), err
+			if runtime.GOOS == "windows" {
+				return 1, fmt.Errorf("fastboot is not supported on Windows")
 			}
-			return 1, err
+			if onStatus != nil {
+				onStatus(fmt.Sprintf("Flashing %s with fastboot...", part))
+			}
+			cmd := exec.Command("fastboot", "flash", part, img)
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			err := cmd.Run()
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
+					return exit.ExitCode(), err
+				}
+				return 1, err
+			}
+			continue
+		}
+
+		// Handle dd strategy
+		if runtime.GOOS == "windows" {
+			// Use built-in Windows writer
+			if onStatus != nil {
+				onStatus(fmt.Sprintf("Writing %s to %s...", img, blk))
+			}
+			writer := NewWriter(img, blk, DefaultBlockSize)
+			writer.OnProgress = onProgress
+			writer.OnStatus = onStatus
+			_, err := writer.WriteWithStats()
+			if err != nil {
+				return 1, fmt.Errorf("failed to write image: %w", err)
+			}
+		} else {
+			// Use system dd command on Unix
+			if onStatus != nil {
+				onStatus(fmt.Sprintf("Writing %s to %s using dd...", img, blk))
+			}
+			cmd := exec.Command("dd", "if="+img, "of="+blk, "bs=4M", "status=progress")
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			err := cmd.Run()
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
+					return exit.ExitCode(), err
+				}
+				return 1, err
+			}
 		}
 	}
 	return 0, nil

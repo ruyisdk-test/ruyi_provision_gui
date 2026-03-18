@@ -8,7 +8,7 @@ import (
 // GetDevicePlaceholder returns the appropriate placeholder text for device input
 func GetDevicePlaceholder() string {
 	if runtime.GOOS == "windows" {
-		return `\\.\PhysicalDriveX (e.g., \\.\PhysicalDrive1)`
+		return `\\\\.\PhysicalDriveX (e.g., \\.\PhysicalDrive1)`
 	}
 	return "/dev/sdX or /dev/nvmeXnY"
 }
@@ -24,12 +24,19 @@ func GetDeviceDescription() string {
 // ValidateDevicePath validates a device path based on the platform
 func ValidateDevicePath(path string) error {
 	if runtime.GOOS == "windows" {
-		// Windows: \\.\PhysicalDriveX
-		if len(path) < 7 || path[:4] != "\\\\.\\" {
-			return fmt.Errorf("invalid Windows device path format, expected \\\\.\\PhysicalDriveX")
+		// Windows: \\.\PhysicalDriveX (e.g., \\.\PhysicalDrive1)
+		const prefix = `\\\\.\PhysicalDrive`
+		minLen := len(prefix) + 1 // at least one digit
+
+		if len(path) < minLen {
+			return fmt.Errorf("invalid Windows device path format")
 		}
-		for i := 4; i < len(path); i++ {
-			if path[i] < '0' || path[i] > '9' {
+		if path[:len(prefix)] != prefix {
+			return fmt.Errorf("invalid Windows device path format")
+		}
+		// Check that suffix is all digits
+		for _, c := range path[len(prefix):] {
+			if c < '0' || c > '9' {
 				return fmt.Errorf("invalid Windows device path format")
 			}
 		}

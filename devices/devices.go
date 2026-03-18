@@ -28,7 +28,7 @@ type Device struct {
 // DevicePath returns the platform-specific device path
 func (d *Device) DevicePath() string {
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf(`\\.\PhysicalDrive%d`, d.DiskNumber)
+		return fmt.Sprintf(`\\\\.\PhysicalDrive%d`, d.DiskNumber)
 	}
 	return fmt.Sprintf("/dev/sd%c", 'a'+d.DiskNumber)
 }
@@ -42,7 +42,7 @@ func (d *Device) DisplayName() string {
 	if d.SizeGB != "" {
 		parts = append(parts, d.SizeGB)
 	}
-	if d.DriveLetter != "" && d.DriveLetter != "" {
+	if d.DriveLetter != "" {
 		parts = append(parts, fmt.Sprintf("(%s)", d.DriveLetter))
 	}
 	result := strings.Join(parts, " - ")
@@ -59,21 +59,38 @@ type Detector struct {
 
 // NewDetector creates a new device detector
 func NewDetector() *Detector {
-	// Try to find the script relative to executable or current directory
-	scriptPath := "scripts\\sd-detect.ps1"
-	if runtime.GOOS != "windows" {
-		scriptPath = "scripts/sd-detect.ps1"
+	// Try multiple paths to find the script
+	candidates := []string{}
+
+	// 1. Relative to current working directory
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, "scripts\\sd-detect.ps1")
+	} else {
+		candidates = append(candidates, "scripts/sd-detect.ps1")
 	}
 
-	// Check if script exists in expected location
-	if _, err := os.Stat(scriptPath); os.IsNotExist(err) {
-		// Try relative to executable
-		exePath, _ := os.Executable()
-		scriptDir := filepath.Dir(exePath)
-		scriptPath = filepath.Join(scriptDir, "scripts", "sd-detect.ps1")
-		if runtime.GOOS == "windows" {
-			scriptPath = filepath.Join(scriptDir, "scripts", "sd-detect.ps1")
+	// 2. Relative to executable directory
+	exePath, _ := os.Executable()
+	if exePath != "" {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(candidates, filepath.Join(exeDir, "scripts", "sd-detect.ps1"))
+	}
+
+	// 3. Absolute path using current directory
+	cwd, _ := os.Getwd()
+	candidates = append(candidates, filepath.Join(cwd, "scripts", "sd-detect.ps1"))
+
+	// Find the first existing script
+	var scriptPath string
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			scriptPath = path
+			break
 		}
+	}
+
+	if scriptPath == "" {
+		scriptPath = candidates[0] // Fallback to first candidate
 	}
 
 	return &Detector{
@@ -100,7 +117,7 @@ func (d *Detector) DetectDevices() ([]Device, error) {
 	// Execute command and capture output
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute PowerShell: %w", err)
+		return nil, fmt.Errorf("failed to execute PowerShell (script: %s): %w", d.scriptPath, err)
 	}
 
 	// Parse JSON output
