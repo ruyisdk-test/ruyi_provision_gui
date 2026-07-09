@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -878,6 +879,27 @@ func (s *Step3Preview) Validate() error {
 	return nil
 }
 
+func (s *Step3Preview) postinstMessage() string {
+	combo := provision.GetEntityByRef(s.state.Entities, "image-combo:"+s.state.ComboID)
+	if combo == nil || combo.PostinstMsgID() == "" {
+		return ""
+	}
+	messages, err := provision.LoadMessages(GlobalSettings.RepoDir)
+	if err != nil {
+		log.Printf("failed to load postinst messages: %v", err)
+		return ""
+	}
+	return messages.Get(combo.PostinstMsgID(), currentLangCode())
+}
+
+func currentLangCode() string {
+	lang := os.Getenv("LANG")
+	if strings.HasPrefix(lang, "zh_CN") {
+		return "zh_CN"
+	}
+	return "en_US"
+}
+
 func (s *Step3Preview) RunProvision() error {
 	blkdevMap := provision.BuildHostBlkdevMap(s.state.BlockDevicePath, s.state.PartitionKinds)
 
@@ -942,7 +964,11 @@ func RunProvisionAsync(wizard *Wizard, preview *Step3Preview, window fyne.Window
 		} else {
 			preview.progressLab.SetText("Done!")
 			preview.progressLab.Refresh()
-			dialog.ShowInformation("Done", "Provision completed successfully!", window)
+			if msg := preview.postinstMessage(); msg != "" {
+				showRuyiRichMessage("Provision completed", msg, window)
+			} else {
+				dialog.ShowInformation("Done", "Provision completed successfully!", window)
+			}
 		}
 		preview.progressBar.SetValue(1)
 		preview.progressBar.Refresh()

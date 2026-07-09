@@ -9,9 +9,9 @@ import (
 
 // Entity has type, id, and raw data.
 type Entity struct {
-	Type       string
-	ID         string
-	Data       map[string]interface{}
+	Type        string
+	ID          string
+	Data        map[string]interface{}
 	ReverseRefs []string
 }
 
@@ -174,6 +174,15 @@ func (e *Entity) PackageAtoms() []string {
 		}
 	}
 	return out
+}
+
+func (e *Entity) PostinstMsgID() string {
+	tbl, ok := e.Data[e.Type].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	s, _ := tbl["postinst_msgid"].(string)
+	return s
 }
 
 // IterEntities returns all entities of the given type(s).
