@@ -44,15 +44,23 @@ func getVariantDisplayName(dev, variant *provision.Entity) string {
 
 // Step1DeviceSelection Step 1: Device selection (loaded from provision entities)
 type Step1DeviceSelection struct {
-	deviceSelect  *widget.Select
-	variantSelect *widget.Select
-	comboSelect   *widget.Select
-	refreshBtn    *widget.Button
-	statusLabel   *widget.Label
-	progressBar   *widget.ProgressBar
-	wizard        *Wizard
-	state         *WizardState
-	isLoading     bool
+	deviceSelect   *widget.Select
+	variantSelect  *widget.Select
+	comboSelect    *widget.Select
+	versionBox     *fyne.Container
+	refreshBtn     *widget.Button
+	statusLabel    *widget.Label
+	progressBar    *widget.ProgressBar
+	wizard         *Wizard
+	state          *WizardState
+	isLoading      bool
+	versionChoices map[string]*packageVersionChoice
+}
+
+type packageVersionChoice struct {
+	atom     string
+	selectW  *widget.Select
+	versions map[string]*provision.BoundManifest
 }
 
 func NewStep1DeviceSelection(wizard *Wizard, state *WizardState) *Step1DeviceSelection {
@@ -80,6 +88,8 @@ func (s *Step1DeviceSelection) initUI() {
 		s.onComboSelected(selected)
 	})
 	s.comboSelect.PlaceHolder = "Select system configuration"
+	s.versionBox = container.NewVBox()
+	s.versionChoices = make(map[string]*packageVersionChoice)
 
 	s.progressBar = widget.NewProgressBar()
 	s.progressBar.Hide()
@@ -242,6 +252,14 @@ func (s *Step1DeviceSelection) finishLoading(entities map[string]map[string]*pro
 	s.state.Entities = entities
 	s.progressBar.Hide()
 
+	manifests, err := provision.LoadManifests(repoDir)
+	if err != nil {
+		s.statusLabel.SetText("Failed to load package manifests: " + err.Error())
+		s.setLoading(false)
+		return
+	}
+	s.state.Manifests = manifests
+
 	devices := provision.IterEntities(entities, []string{"device"})
 	if len(devices) == 0 {
 		s.statusLabel.SetText("No devices found in repo. Check repository path in settings.")
@@ -267,7 +285,8 @@ func (s *Step1DeviceSelection) finishLoading(entities map[string]map[string]*pro
 	s.variantSelect.ClearSelected()
 	s.comboSelect.SetOptions([]string{})
 	s.comboSelect.ClearSelected()
-	s.statusLabel.SetText(fmt.Sprintf("Loaded %d devices. Select device, variant, and configuration.", len(devices)))
+	s.clearVersionChoices()
+	s.statusLabel.SetText(fmt.Sprintf("Loaded %d devices and %d package versions. Select device, variant, and configuration.", len(devices), len(manifests)))
 	s.setLoading(false)
 }
 
@@ -312,6 +331,7 @@ func (s *Step1DeviceSelection) onDeviceSelected(opt string) {
 	s.variantSelect.ClearSelected()
 	s.comboSelect.SetOptions([]string{})
 	s.comboSelect.ClearSelected()
+	s.clearVersionChoices()
 
 	if s.wizard != nil {
 		s.wizard.UpdateNextButton()
@@ -333,16 +353,23 @@ func (s *Step1DeviceSelection) onVariantSelected(opt string) {
 	}
 
 	combos := provision.TraverseRelatedEntities(s.state.Entities, variant, false, true, []string{"image-combo"})
-	comboOpts := make([]string, len(combos))
-	for i, c := range combos {
+	comboOpts := make([]string, 0, len(combos))
+	for _, c := range combos {
+		if len(c.PackageAtoms()) == 0 {
+			continue
+		}
 		name := c.DisplayName()
 		if name == "" {
 			name = c.ID
 		}
-		comboOpts[i] = fmt.Sprintf("%s (%s)", name, c.ID)
+		comboOpts = append(comboOpts, fmt.Sprintf("%s (%s)", name, c.ID))
 	}
 	s.comboSelect.SetOptions(comboOpts)
 	s.comboSelect.ClearSelected()
+	s.clearVersionChoices()
+	if len(comboOpts) == 0 {
+		s.statusLabel.SetText("No flashable system configurations found for this variant.")
+	}
 
 	if s.wizard != nil {
 		s.wizard.UpdateNextButton()
@@ -350,6 +377,7 @@ func (s *Step1DeviceSelection) onVariantSelected(opt string) {
 }
 
 func (s *Step1DeviceSelection) onComboSelected(opt string) {
+	s.clearVersionChoices()
 	if opt != "" {
 		s.state.ComboID = extractIDFromOption(opt)
 		combo := provision.GetEntityByRef(s.state.Entities, "image-combo:"+s.state.ComboID)
@@ -358,11 +386,94 @@ func (s *Step1DeviceSelection) onComboSelected(opt string) {
 			if s.state.ComboName == "" {
 				s.state.ComboName = s.state.ComboID
 			}
+			s.configurePackageVersions(combo)
 		}
 	}
 	if s.wizard != nil {
 		s.wizard.UpdateNextButton()
 	}
+}
+
+func (s *Step1DeviceSelection) clearVersionChoices() {
+	s.versionChoices = make(map[string]*packageVersionChoice)
+	s.state.SelectedPackageAtoms = nil
+	s.state.PartitionKinds = nil
+	if s.versionBox != nil {
+		s.versionBox.Objects = nil
+		s.versionBox.Refresh()
+	}
+}
+
+func (s *Step1DeviceSelection) configurePackageVersions(combo *provision.Entity) {
+	atoms := combo.PackageAtoms()
+	if len(atoms) == 0 {
+		s.statusLabel.SetText("This system configuration has no flashable package atoms.")
+		return
+	}
+	s.versionBox.Add(widget.NewLabel("Package versions:"))
+	for _, atom := range atoms {
+		matches, err := provision.FindManifestsByAtom(s.state.Manifests, atom)
+		if err != nil || len(matches) == 0 {
+			msg := fmt.Sprintf("No package versions found for %s", atom)
+			if err != nil {
+				msg = msg + ": " + err.Error()
+			}
+			s.versionBox.Add(widget.NewLabel(msg))
+			s.statusLabel.SetText(msg)
+			continue
+		}
+
+		choice := &packageVersionChoice{
+			atom:     atom,
+			versions: make(map[string]*provision.BoundManifest, len(matches)),
+		}
+		options := make([]string, 0, len(matches))
+		for _, m := range matches {
+			label := versionOptionLabel(m)
+			choice.versions[label] = m
+			options = append(options, label)
+		}
+		choice.selectW = widget.NewSelect(options, func(string) {
+			s.refreshSelectedPackageAtoms()
+			if s.wizard != nil {
+				s.wizard.UpdateNextButton()
+			}
+		})
+		choice.selectW.SetSelected(options[0])
+		s.versionChoices[atom] = choice
+		s.versionBox.Add(container.NewBorder(nil, nil, widget.NewLabel(atom), nil, choice.selectW))
+	}
+	s.versionBox.Refresh()
+	s.refreshSelectedPackageAtoms()
+	s.statusLabel.SetText("Select package versions. Pre-release versions are listed and marked.")
+}
+
+func versionOptionLabel(m *provision.BoundManifest) string {
+	label := m.Version
+	if m.IsPrerelease() {
+		label += " (pre-release)"
+	}
+	return label
+}
+
+func (s *Step1DeviceSelection) refreshSelectedPackageAtoms() {
+	atoms := make([]string, 0, len(s.versionChoices))
+	combo := provision.GetEntityByRef(s.state.Entities, "image-combo:"+s.state.ComboID)
+	if combo == nil {
+		s.state.SelectedPackageAtoms = nil
+		return
+	}
+	for _, atom := range combo.PackageAtoms() {
+		choice := s.versionChoices[atom]
+		if choice == nil || choice.selectW.Selected == "" {
+			continue
+		}
+		m := choice.versions[choice.selectW.Selected]
+		if m != nil {
+			atoms = append(atoms, m.Atom())
+		}
+	}
+	s.state.SelectedPackageAtoms = atoms
 }
 
 func extractIDFromOption(opt string) string {
@@ -391,6 +502,7 @@ func (s *Step1DeviceSelection) GetContent() fyne.CanvasObject {
 		descriptionLabel("Select device type, variant, and system configuration. Data loaded from ruyi repo."),
 		stepGap(),
 		form,
+		s.versionBox,
 		stepGap(),
 		s.progressBar,
 		s.statusLabel,
@@ -399,9 +511,17 @@ func (s *Step1DeviceSelection) GetContent() fyne.CanvasObject {
 }
 
 func (s *Step1DeviceSelection) CanNext() bool {
+	combo := provision.GetEntityByRef(s.state.Entities, "image-combo:"+extractIDFromOption(s.comboSelect.Selected))
+	expectedAtoms := 0
+	if combo != nil {
+		expectedAtoms = len(combo.PackageAtoms())
+	}
 	return s.deviceSelect.Selected != "" &&
 		s.variantSelect.Selected != "" &&
-		s.comboSelect.Selected != ""
+		s.comboSelect.Selected != "" &&
+		len(s.state.SelectedPackageAtoms) == len(s.versionChoices) &&
+		len(s.state.SelectedPackageAtoms) == expectedAtoms &&
+		expectedAtoms > 0
 }
 
 func (s *Step1DeviceSelection) OnNext() {
@@ -411,6 +531,7 @@ func (s *Step1DeviceSelection) OnNext() {
 	s.state.DeviceID = extractIDFromOption(devOpt)
 	s.state.VariantID = extractIDFromOption(varOpt)
 	s.state.ComboID = extractIDFromOption(s.comboSelect.Selected)
+	s.refreshSelectedPackageAtoms()
 
 	if dev := provision.GetEntityByRef(s.state.Entities, "device:"+s.state.DeviceID); dev != nil {
 		s.state.DeviceName = dev.DisplayName()
@@ -447,18 +568,25 @@ func (s *Step1DeviceSelection) Validate() error {
 	if s.comboSelect.Selected == "" {
 		return fmt.Errorf("please select a system configuration")
 	}
+	if len(s.state.SelectedPackageAtoms) == 0 {
+		return fmt.Errorf("please select package versions")
+	}
+	combo := provision.GetEntityByRef(s.state.Entities, "image-combo:"+extractIDFromOption(s.comboSelect.Selected))
+	if combo != nil && len(s.state.SelectedPackageAtoms) != len(combo.PackageAtoms()) {
+		return fmt.Errorf("not all package atoms have matching versions")
+	}
 	return nil
 }
 
 // Step2StorageSelection Step 2: Storage device selection
 type Step2StorageSelection struct {
-	deviceSelect  *widget.Select
-	pathEntry     *widget.Entry
-	detectBtn     *widget.Button
-	refreshBtn    *widget.Button
-	statusLabel   *widget.Label
-	wizard        *Wizard
-	state         *WizardState
+	deviceSelect    *widget.Select
+	pathEntry       *widget.Entry
+	detectBtn       *widget.Button
+	refreshBtn      *widget.Button
+	statusLabel     *widget.Label
+	wizard          *Wizard
+	state           *WizardState
 	detectedDevices []devices.Device
 }
 
@@ -572,18 +700,18 @@ func (s *Step2StorageSelection) GetContent() fyne.CanvasObject {
 }
 
 func (s *Step2StorageSelection) CanNext() bool {
+	if len(s.state.PartitionKinds) == 0 {
+		return true
+	}
 	return len(s.pathEntry.Text) > 0
 }
 
 func (s *Step2StorageSelection) OnNext() {
-	s.state.BlockDevicePath = s.pathEntry.Text
-	// Get actual partition kinds from combo (disk, or boot+root, etc.)
-	kinds, err := provision.GetPartitionKindsForCombo(GlobalSettings.RepoDir, s.state.ComboID)
-	if err != nil || len(kinds) == 0 {
-		s.state.PartitionKinds = []string{"disk"}
-	} else {
-		s.state.PartitionKinds = kinds
+	if len(s.state.PartitionKinds) == 0 {
+		s.state.BlockDevicePath = ""
+		return
 	}
+	s.state.BlockDevicePath = s.pathEntry.Text
 }
 
 func (s *Step2StorageSelection) OnBack() {
@@ -593,18 +721,47 @@ func (s *Step2StorageSelection) OnBack() {
 }
 
 func (s *Step2StorageSelection) OnShow() {
-	// Auto-detect devices when step is shown
-	if len(s.detectedDevices) == 0 {
+	if err := s.refreshPartitionKinds(); err != nil {
+		s.statusLabel.SetText("Failed to inspect selected packages: " + err.Error())
+		return
+	}
+	if len(s.state.PartitionKinds) > 0 && len(s.detectedDevices) == 0 {
 		s.detectDevices()
 	}
 }
 
 func (s *Step2StorageSelection) Validate() error {
+	if len(s.state.PartitionKinds) == 0 {
+		return nil
+	}
 	path := s.pathEntry.Text
 	if path == "" {
 		return fmt.Errorf("please enter target storage device path")
 	}
 	return provision.ValidateDevicePath(path)
+}
+
+func (s *Step2StorageSelection) refreshPartitionKinds() error {
+	kinds, err := provision.GetPartitionKindsForAtoms(GlobalSettings.RepoDir, s.state.SelectedPackageAtoms)
+	if err != nil {
+		return err
+	}
+	s.state.PartitionKinds = kinds
+	if len(kinds) == 0 {
+		s.pathEntry.SetText("")
+		s.deviceSelect.Disable()
+		s.pathEntry.Disable()
+		s.detectBtn.Disable()
+		s.refreshBtn.Disable()
+		s.statusLabel.SetText("Selected package versions do not need a host storage device.")
+		return nil
+	}
+	s.deviceSelect.Enable()
+	s.pathEntry.Enable()
+	s.detectBtn.Enable()
+	s.refreshBtn.Enable()
+	s.statusLabel.SetText(provision.GetDeviceDescription())
+	return nil
 }
 
 // Step3Preview Step 3: Preview and confirm
@@ -661,7 +818,15 @@ func (s *Step3Preview) updatePreview() {
 
 	targetPath := s.state.BlockDevicePath
 	if targetPath == "" {
-		targetPath = "Not selected"
+		if len(s.state.PartitionKinds) == 0 {
+			targetPath = "Not required"
+		} else {
+			targetPath = "Not selected"
+		}
+	}
+	packageAtoms := "Not selected"
+	if len(s.state.SelectedPackageAtoms) > 0 {
+		packageAtoms = strings.Join(s.state.SelectedPackageAtoms, "\n")
 	}
 
 	s.previewText.Segments = []widget.RichTextSegment{
@@ -669,6 +834,7 @@ func (s *Step3Preview) updatePreview() {
 		&widget.TextSegment{Text: fmt.Sprintf("Device: %s\n", deviceName)},
 		&widget.TextSegment{Text: fmt.Sprintf("Variant: %s\n", variantName)},
 		&widget.TextSegment{Text: fmt.Sprintf("System: %s\n", comboName)},
+		&widget.TextSegment{Text: fmt.Sprintf("Packages:\n%s\n", packageAtoms)},
 		&widget.TextSegment{Text: fmt.Sprintf("Target: %s\n", targetPath)},
 		&widget.TextSegment{Text: fmt.Sprintf("Mode: %s\n", flashNote)},
 	}
@@ -741,9 +907,10 @@ func (s *Step3Preview) RunProvision() error {
 	}
 
 	sel := &provision.Selection{
-		DeviceID:  s.state.DeviceID,
-		VariantID: s.state.VariantID,
-		ComboID:   s.state.ComboID,
+		DeviceID:     s.state.DeviceID,
+		VariantID:    s.state.VariantID,
+		ComboID:      s.state.ComboID,
+		PackageAtoms: s.state.SelectedPackageAtoms,
 	}
 
 	log.Printf("Calling RunFlowWithSelection...")
@@ -781,4 +948,3 @@ func RunProvisionAsync(wizard *Wizard, preview *Step3Preview, window fyne.Window
 		preview.progressBar.Refresh()
 	}()
 }
-

@@ -22,9 +22,10 @@ type FlowOptions struct {
 
 // Selection holds the GUI-selected device, variant, and image-combo.
 type Selection struct {
-	DeviceID  string
-	VariantID string
-	ComboID   string
+	DeviceID     string
+	VariantID    string
+	ComboID      string
+	PackageAtoms []string
 }
 
 // RunFlowWithSelection executes the provision flow with pre-selected device, variant, combo.
@@ -84,21 +85,23 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	if combo == nil {
 		return fmt.Errorf("image-combo %q not found", sel.ComboID)
 	}
-	pkgAtoms := combo.PackageAtoms()
+	pkgAtoms := sel.PackageAtoms
 	if len(pkgAtoms) == 0 {
-		log.Println("No packages to install.")
-		return nil
+		pkgAtoms = combo.PackageAtoms()
+	}
+	if len(pkgAtoms) == 0 {
+		return fmt.Errorf("image-combo %q has no package atoms", sel.ComboID)
 	}
 
 	// §8–§9: install each package
 	var installedPkgs []*BoundManifest
-	for _, atom := range pkgAtoms {
-		m := FindManifestByAtom(manifests, atom)
-		if m == nil {
-			return fmt.Errorf("atom %q matches no package in the repository", atom)
-		}
+	selectedPkgs, err := ResolvePackageAtoms(manifests, pkgAtoms)
+	if err != nil {
+		return err
+	}
+	for _, m := range selectedPkgs {
 		if m.Provisionable == nil || m.Blob == nil {
-			return fmt.Errorf("package %s is not a provisionable blob", atom)
+			return fmt.Errorf("package %s is not a provisionable blob", m.Atom())
 		}
 		installRoot := GlobalBlobInstallRoot(opts.CacheDir, m.NameForInstallation())
 		if err := InstallBlobPackage(cfg, m, opts.CacheDir, installRoot); err != nil {
@@ -116,31 +119,14 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	var pkgStrats []pkgStrat
 	for _, m := range installedPkgs {
 		str := strategies.GetStrategy(m.Provisionable.Strategy)
-		if str != nil {
-			pkgStrats = append(pkgStrats, pkgStrat{m, str})
+		if str == nil {
+			return fmt.Errorf("strategy %q not found for %s", m.Provisionable.Strategy, m.Atom())
 		}
+		pkgStrats = append(pkgStrats, pkgStrat{m, str})
 	}
 	sort.Slice(pkgStrats, func(i, j int) bool {
 		return pkgStrats[i].str.Priority > pkgStrats[j].str.Priority
 	})
-
-	// Collect partition kinds that need host block devices
-	allParts := make(map[string]bool)
-	for _, ps := range pkgStrats {
-		for p := range ps.pkg.Provisionable.PartitionMap {
-			allParts[p] = true
-		}
-	}
-	var partList []string
-	for p := range allParts {
-		partList = append(partList, p)
-	}
-	requestedBlkdevs := make(map[string]bool)
-	for _, ps := range pkgStrats {
-		for _, p := range ps.str.NeedHostBlkdevs(partList) {
-			requestedBlkdevs[p] = true
-		}
-	}
 
 	// HostBlkdevMap should already be set by GUI (Step2)
 	// If fastboot strategy, may be empty
@@ -162,7 +148,7 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	}
 
 	// §12 flash
-	proceedFlash := !opts.SkipFlash && len(opts.HostBlkdevMap) > 0
+	proceedFlash := !opts.SkipFlash && len(pkgStrats) > 0
 	if proceedFlash {
 		for _, ps := range pkgStrats {
 			installRoot := GlobalBlobInstallRoot(opts.CacheDir, ps.pkg.NameForInstallation())
@@ -181,6 +167,59 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	}
 
 	return nil
+}
+
+func GetPartitionKindsForAtoms(repoDir string, pkgAtoms []string) ([]string, error) {
+	manifests, err := LoadManifests(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	strategies, err := LoadStrategies(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	return GetPartitionKindsForResolvedAtoms(manifests, strategies, pkgAtoms)
+}
+
+func GetPartitionKindsForResolvedAtoms(manifests []*BoundManifest, strategies Strategies, pkgAtoms []string) ([]string, error) {
+	pkgs, err := ResolvePackageAtoms(manifests, pkgAtoms)
+	if err != nil {
+		return nil, err
+	}
+	allParts := make(map[string]bool)
+	for _, m := range pkgs {
+		if m == nil || m.Provisionable == nil {
+			continue
+		}
+		for p := range m.Provisionable.PartitionMap {
+			allParts[p] = true
+		}
+	}
+	var partList []string
+	for p := range allParts {
+		partList = append(partList, p)
+	}
+	sort.Strings(partList)
+
+	requested := make(map[string]bool)
+	for _, m := range pkgs {
+		if m == nil || m.Provisionable == nil {
+			continue
+		}
+		str := strategies.GetStrategy(m.Provisionable.Strategy)
+		if str == nil {
+			return nil, fmt.Errorf("strategy %q not found for %s", m.Provisionable.Strategy, m.Atom())
+		}
+		for _, p := range str.NeedHostBlkdevs(partList) {
+			requested[p] = true
+		}
+	}
+	var out []string
+	for p := range requested {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // LoadRepoData loads config, entities, manifests for GUI to use.
@@ -213,31 +252,7 @@ func GetPartitionKindsForCombo(repoDir, comboID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	pkgAtoms := combo.PackageAtoms()
-	allParts := make(map[string]bool)
-	for _, atom := range pkgAtoms {
-		m := FindManifestByAtom(manifests, atom)
-		if m == nil || m.Provisionable == nil {
-			continue
-		}
-		str := strategies.GetStrategy(m.Provisionable.Strategy)
-		if str == nil {
-			continue
-		}
-		var parts []string
-		for p := range m.Provisionable.PartitionMap {
-			parts = append(parts, p)
-		}
-		for _, p := range str.NeedHostBlkdevs(parts) {
-			allParts[p] = true
-		}
-	}
-	var out []string
-	for p := range allParts {
-		out = append(out, p)
-	}
-	sort.Strings(out) // stable order: boot before root, etc.
-	return out, nil
+	return GetPartitionKindsForResolvedAtoms(manifests, strategies, combo.PackageAtoms())
 }
 
 // BuildHostBlkdevMap builds partition kind -> path from user's base path.

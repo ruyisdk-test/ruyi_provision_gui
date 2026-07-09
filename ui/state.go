@@ -19,7 +19,11 @@ type WizardState struct {
 	BlockDevicePath string
 
 	// Provision entities (loaded from repo)
-	Entities map[string]map[string]*provision.Entity
+	Entities  map[string]map[string]*provision.Entity
+	Manifests []*provision.BoundManifest
+
+	// Concrete package atoms selected by the GUI, including exact versions.
+	SelectedPackageAtoms []string
 
 	// Partition kinds that need block devices (from strategy, filled after combo selected)
 	PartitionKinds []string

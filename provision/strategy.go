@@ -74,6 +74,15 @@ func (s Strategies) GetStrategy(name string) *StrategyDecl {
 	return s[name]
 }
 
+func (d *StrategyDecl) usesFastboot() bool {
+	for _, cmd := range d.NeedCmd {
+		if cmd == "fastboot" {
+			return true
+		}
+	}
+	return false
+}
+
 // Pretend generates human-readable step descriptions.
 func (d *StrategyDecl) Pretend(imgPaths, blkdevPaths PartitionMapDecl) []string {
 	if d == nil {
@@ -81,13 +90,13 @@ func (d *StrategyDecl) Pretend(imgPaths, blkdevPaths PartitionMapDecl) []string 
 	}
 	var lines []string
 	for part, img := range imgPaths {
-		blk := blkdevPaths[part]
-		if blk == "" {
-			continue
-		}
-		if len(d.NeedCmd) > 0 && d.NeedCmd[0] == "fastboot" {
+		if d.usesFastboot() {
 			lines = append(lines, fmt.Sprintf("fastboot flash %s %s", part, img))
 		} else {
+			blk := blkdevPaths[part]
+			if blk == "" {
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("dd if=%s of=%s bs=4M status=progress", img, blk))
 		}
 	}
@@ -114,13 +123,8 @@ func d_flash(d *StrategyDecl, imgPaths, blkdevPaths PartitionMapDecl,
 	}
 
 	for part, img := range imgPaths {
-		blk := blkdevPaths[part]
-		if blk == "" {
-			continue
-		}
-
 		// Handle fastboot strategy
-		if len(d.NeedCmd) > 0 && d.NeedCmd[0] == "fastboot" {
+		if d.usesFastboot() {
 			if runtime.GOOS == "windows" {
 				return 1, fmt.Errorf("fastboot is not supported on Windows")
 			}
@@ -141,6 +145,10 @@ func d_flash(d *StrategyDecl, imgPaths, blkdevPaths PartitionMapDecl,
 		}
 
 		// Handle dd strategy
+		blk := blkdevPaths[part]
+		if blk == "" {
+			return 1, fmt.Errorf("missing block device for %s", part)
+		}
 		if runtime.GOOS == "windows" {
 			// Use built-in Windows writer
 			if onStatus != nil {
@@ -178,7 +186,7 @@ func (d *StrategyDecl) NeedHostBlkdevs(parts []string) []string {
 	if d == nil {
 		return nil
 	}
-	if len(d.NeedCmd) > 0 && d.NeedCmd[0] == "fastboot" {
+	if d.usesFastboot() {
 		return nil
 	}
 	return parts
