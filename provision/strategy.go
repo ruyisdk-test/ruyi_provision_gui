@@ -2,13 +2,13 @@ package provision
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 
-	"github.com/pelletier/go-toml/v2"
+	"go.starlark.net/starlark"
 )
 
 // PartitionMapDecl is partition kind -> path.
@@ -16,8 +16,12 @@ type PartitionMapDecl map[string]string
 
 // StrategyDecl is §7.4 PackageProvisionStrategyDecl.
 type StrategyDecl struct {
-	Priority int      `json:"priority" toml:"priority"`
-	NeedCmd  []string `json:"need_cmd" toml:"need_cmd"`
+	Priority       int      `json:"priority" toml:"priority"`
+	NeedCmd        []string `json:"need_cmd" toml:"need_cmd"`
+	runtime        *StarlarkRuntime
+	needHostFn     starlark.Callable
+	pretendFn      starlark.Callable
+	flashFn        starlark.Callable
 }
 
 // Strategies is name -> decl.
@@ -25,33 +29,14 @@ type Strategies map[string]*StrategyDecl
 
 // LoadStrategies loads strategy declarations.
 func LoadStrategies(repoRoot string) (Strategies, error) {
-	pluginDir := filepath.Join(repoRoot, "plugins", "ruyi-device-provision-strategy-std")
-	p := filepath.Join(pluginDir, "strategies.toml")
-	data, err := os.ReadFile(p)
+	out := defaultStrategies()
+	runtime := NewStarlarkRuntime(repoRoot)
+	loaded, err := runtime.LoadStrategies()
 	if err != nil {
-		return defaultStrategies(), nil
+		log.Printf("failed to load Starlark provision strategies: %v", err)
+		return out, nil
 	}
-	var raw map[string]interface{}
-	if err := toml.Unmarshal(data, &raw); err != nil {
-		return defaultStrategies(), nil
-	}
-	out := make(Strategies)
-	for name, v := range raw {
-		m, ok := v.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		decl := &StrategyDecl{}
-		if p, ok := m["priority"].(int64); ok {
-			decl.Priority = int(p)
-		}
-		if cmd, ok := m["need_cmd"].([]interface{}); ok {
-			for _, c := range cmd {
-				if s, ok := c.(string); ok {
-					decl.NeedCmd = append(decl.NeedCmd, s)
-				}
-			}
-		}
+	for name, decl := range loaded {
 		out[name] = decl
 	}
 	return out, nil
@@ -88,6 +73,13 @@ func (d *StrategyDecl) Pretend(imgPaths, blkdevPaths PartitionMapDecl) []string 
 	if d == nil {
 		return nil
 	}
+	if d.pretendFn != nil && d.runtime != nil {
+		steps, err := d.runtime.CallStringList(d.pretendFn, imgPaths, blkdevPaths)
+		if err == nil {
+			return steps
+		}
+		log.Printf("Starlark pretend failed, using fallback: %v", err)
+	}
 	var lines []string
 	for part, img := range imgPaths {
 		if d.usesFastboot() {
@@ -120,6 +112,12 @@ func d_flash(d *StrategyDecl, imgPaths, blkdevPaths PartitionMapDecl,
 	onProgress func(current, total int64), onStatus func(string)) (int, error) {
 	if d == nil {
 		return 1, fmt.Errorf("no strategy")
+	}
+	if d.flashFn != nil && d.runtime != nil {
+		if onStatus != nil {
+			onStatus("Running provision strategy...")
+		}
+		return d.runtime.CallInt(d.flashFn, imgPaths, blkdevPaths)
 	}
 
 	for part, img := range imgPaths {
@@ -185,6 +183,13 @@ func d_flash(d *StrategyDecl, imgPaths, blkdevPaths PartitionMapDecl,
 func (d *StrategyDecl) NeedHostBlkdevs(parts []string) []string {
 	if d == nil {
 		return nil
+	}
+	if d.needHostFn != nil && d.runtime != nil {
+		out, err := d.runtime.CallStringList(d.needHostFn, parts)
+		if err == nil {
+			return out
+		}
+		log.Printf("Starlark need_host_blkdevs failed, using fallback: %v", err)
 	}
 	if d.usesFastboot() {
 		return nil

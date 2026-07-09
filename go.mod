@@ -1,6 +1,6 @@
 module ruyi-gui-provision
 
-go 1.21
+go 1.25.0
 
 require (
 	fyne.io/fyne/v2 v2.4.5
@@ -8,6 +8,7 @@ require (
 	github.com/klauspost/compress v1.17.9
 	github.com/pelletier/go-toml/v2 v2.2.0
 	github.com/ulikunitz/xz v0.5.12
+	go.starlark.net v0.0.0-20260708150628-5395d018f003
 )
 
 require (
@@ -51,7 +52,7 @@ require (
 	golang.org/x/mobile v0.0.0-20230531173138-3c911d8e3eda // indirect
 	golang.org/x/mod v0.12.0 // indirect
 	golang.org/x/net v0.19.0 // indirect
-	golang.org/x/sys v0.15.0 // indirect
+	golang.org/x/sys v0.42.0 // indirect
 	golang.org/x/text v0.14.0 // indirect
 	golang.org/x/tools v0.13.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect

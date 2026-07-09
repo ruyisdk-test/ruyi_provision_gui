@@ -10,7 +10,11 @@ import (
 type RepoMessages map[string]map[string]string
 
 func LoadMessages(repoRoot string) (RepoMessages, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, "messages.toml"))
+	return loadMessagesFile(filepath.Join(repoRoot, "messages.toml"))
+}
+
+func loadMessagesFile(path string) (RepoMessages, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return RepoMessages{}, nil
