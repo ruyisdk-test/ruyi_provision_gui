@@ -119,62 +119,29 @@ func (s *Step1DeviceSelection) loadData() {
 		GlobalSettings.RepoDir = repoDir
 	}
 
-	// Auto-clone repo if it doesn't exist
+	// Auto-download repo snapshot if it doesn't exist
 	repoURL := GlobalSettings.RepoURL
 	if repoURL == "" {
 		repoURL = DefaultRepoURL()
 		GlobalSettings.RepoURL = repoURL
 	}
-	repoBranch := GlobalSettings.RepoBranch
-	if repoBranch == "" {
-		repoBranch = DefaultRepoBranch()
-		GlobalSettings.RepoBranch = repoBranch
-	}
 
-	log.Printf("loadData: repoDir=%s, repoURL=%s, branch=%s", repoDir, repoURL, repoBranch)
-	s.statusLabel.SetText("Checking repository: " + repoDir)
-
-	// Try to load data first
-	entities, err := provision.LoadRepoData(repoDir)
-	log.Printf("loadData: LoadRepoData returned entities=%v, err=%v", entities != nil, err)
-
-	if err != nil {
-		// Error loading - try to clone
-		log.Printf("loadData: Error loading repo, will clone: %v", err)
-		s.statusLabel.SetText("Repository not found. Cloning from " + repoURL + "...")
-		s.progressBar.Show()
-		s.progressBar.SetValue(0)
-
-		go s.cloneAndLoad(repoDir, repoURL, repoBranch)
-		return
-	}
-
-	// Check if entities is empty (directory exists but no data)
-	devices := provision.IterEntities(entities, []string{"device"})
-	if len(devices) == 0 {
-		log.Printf("loadData: No devices found, will clone")
-		s.statusLabel.SetText("No devices found. Cloning from " + repoURL + "...")
-		s.progressBar.Show()
-		s.progressBar.SetValue(0)
-
-		go s.cloneAndLoad(repoDir, repoURL, repoBranch)
-		return
-	}
-
-	// Data loaded successfully
-	log.Printf("loadData: Successfully loaded %d devices", len(devices))
-	s.finishLoading(entities, repoDir)
+	log.Printf("loadData: repoDir=%s, snapshotBaseURL=%s", repoDir, repoURL)
+	s.statusLabel.SetText("Checking repository snapshot: " + repoDir)
+	s.progressBar.Show()
+	s.progressBar.SetValue(0)
+	go s.downloadSnapshotAndLoad(repoDir, repoURL)
 }
 
-func (s *Step1DeviceSelection) cloneAndLoad(repoDir, repoURL, repoBranch string) {
+func (s *Step1DeviceSelection) downloadSnapshotAndLoad(repoDir, repoURL string) {
 	defer func() {
 		s.isLoading = false
-		log.Printf("cloneAndLoad: Finished loading")
+		log.Printf("downloadSnapshotAndLoad: Finished loading")
 	}()
 
-	log.Printf("cloneAndLoad: Starting clone from %s to %s", repoURL, repoDir)
+	log.Printf("downloadSnapshotAndLoad: Starting snapshot download from %s to %s", repoURL, repoDir)
 
-	// Clone with progress - show progress indicator
+	// Download with progress - show progress indicator
 	s.progressBar.Show()
 	s.progressBar.SetValue(0)
 
@@ -184,7 +151,7 @@ func (s *Step1DeviceSelection) cloneAndLoad(repoDir, repoURL, repoBranch string)
 	// Note: Don't call Refresh() from goroutines - Fyne handles this internally
 	go func() {
 		for msg := range statusChan {
-			log.Printf("cloneAndLoad: Status: %s", msg)
+			log.Printf("downloadSnapshotAndLoad: Status: %s", msg)
 			// Strip ANSI escape codes that cause rendering issues
 			cleanMsg := stripAnsiCodes(msg)
 			// Just call SetText - it's goroutine-safe in Fyne
@@ -192,14 +159,14 @@ func (s *Step1DeviceSelection) cloneAndLoad(repoDir, repoURL, repoBranch string)
 		}
 	}()
 
-	err := provision.EnsureRepoWithProgress(repoDir, repoURL, repoBranch, statusChan)
+	err := provision.EnsureRepoWithProgress(repoDir, repoURL, statusChan)
 	close(statusChan)
 
-	log.Printf("cloneAndLoad: Clone completed, err=%v", err)
+	log.Printf("downloadSnapshotAndLoad: Snapshot download completed, err=%v", err)
 
 	if err != nil {
-		log.Printf("cloneAndLoad: Clone failed: %v", err)
-		errorMsg := "Failed to clone repository!\n\n" + err.Error() + "\n\nPlease check:\n1. Internet connection\n2. Try clicking 'Refresh device list' to retry"
+		log.Printf("downloadSnapshotAndLoad: Snapshot download failed: %v", err)
+		errorMsg := "Failed to download repository snapshot!\n\n" + err.Error() + "\n\nPlease check:\n1. Internet connection\n2. Try clicking 'Refresh device list' to retry"
 		s.statusLabel.SetText(errorMsg)
 		s.progressBar.Hide()
 		s.setLoading(false)
@@ -209,10 +176,10 @@ func (s *Step1DeviceSelection) cloneAndLoad(repoDir, repoURL, repoBranch string)
 		return
 	}
 
-	// Try loading again after clone
-	s.statusLabel.SetText("Clone completed. Loading devices...")
+	// Try loading again after download
+	s.statusLabel.SetText("Snapshot downloaded. Loading devices...")
 	entities, err := provision.LoadRepoData(repoDir)
-	log.Printf("cloneAndLoad: LoadRepoData after clone: entities=%v, err=%v", entities != nil, err)
+	log.Printf("downloadSnapshotAndLoad: LoadRepoData after download: entities=%v, err=%v", entities != nil, err)
 
 	if err != nil {
 		s.statusLabel.SetText("Load failed: " + err.Error())
@@ -909,7 +876,6 @@ func (s *Step3Preview) RunProvision() error {
 	opts := &provision.FlowOptions{
 		RepoDir:       GlobalSettings.RepoDir,
 		RepoURL:       GlobalSettings.RepoURL,
-		RepoBranch:    GlobalSettings.RepoBranch,
 		CacheDir:      GlobalSettings.CacheDir,
 		SkipFlash:     GlobalSettings.SkipFlash,
 		HostBlkdevMap: blkdevMap,

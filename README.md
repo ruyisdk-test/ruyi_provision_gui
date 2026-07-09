@@ -20,14 +20,14 @@
 - **自动设备检测**：
   - Linux：集成 sd_detect 进行块设备检测
   - Windows：直接磁盘写入支持
-- **自动克隆仓库**：首次运行时自动克隆 ruyi 仓库
+- **自动获取仓库快照**：从 packages-index release snapshot 下载最新可用快照
 - **灵活配置**：支持跳过实际烧录，仅下载和解压镜像（适合测试）
 
 ## 依赖
 
 - Go 1.21+
 - Fyne v2
-- ruyi 仓库（运行时可自动克隆或手动指定）
+- packages-index 快照（运行时可自动下载或手动指定）
 
 ## 构建
 
@@ -66,12 +66,11 @@ ruyi-gui-provision.exe
 
 点击右上角 ⚙ 打开**设置**面板：
 
-- **仓库目录**：ruyi 仓库路径，需包含 `config.toml`、`entities/`、`manifests/` 等
-- **仓库 URL**：可选，用于首次克隆（若目录不存在）
-- **分支**：克隆时使用的分支，默认 `main`
+- **快照目录**：packages-index 解压目录，需包含 `config.toml`、`entities/`、`packages/` 等
+- **快照发布基址**：默认 `https://gitee.com/ruyisdk/packages-index/releases`，程序会从当前日期开始向前查找 `download/YYYYMMDD/images.tar.zstd`
 - **跳过实际烧录**：勾选时仅下载和解压镜像，不执行写入操作（适合测试）
 
-默认会尝试使用 `../provision-flow-go/cache`（若存在）。
+默认会尝试使用当前工作目录下的 `packages-index`，否则使用用户缓存目录。
 
 ## 仓库结构
 
@@ -88,7 +87,7 @@ ruyi-gui-provision/
 │   ├── distfile.go
 │   ├── install.go
 │   ├── strategy.go
-│   └── git.go
+│   └── snapshot.go
 ├── ui/               # GUI（参考 ruyi-gui）
 │   ├── app.go
 │   ├── wizard.go

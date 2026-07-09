@@ -13,20 +13,18 @@ import (
 
 // ProvisionSettings holds repo and flow options for the provision GUI.
 type ProvisionSettings struct {
-	RepoDir     string
-	RepoURL     string
-	RepoBranch  string
-	CacheDir    string
-	SkipFlash   bool
+	RepoDir   string
+	RepoURL   string
+	CacheDir  string
+	SkipFlash bool
 }
 
 // GlobalSettings is the shared provision settings (loaded from prefs, editable in dialog).
 var GlobalSettings = &ProvisionSettings{
-	RepoDir:    "",
-	RepoURL:    "",
-	RepoBranch: "main",
-	CacheDir:   "",
-	SkipFlash:  false, // Default to enable flashing on all platforms
+	RepoDir:   "",
+	RepoURL:   "",
+	CacheDir:  "",
+	SkipFlash: false, // Default to enable flashing on all platforms
 }
 
 func initSettings() {
@@ -38,27 +36,20 @@ func initSettings() {
 	if GlobalSettings.RepoURL == "" {
 		GlobalSettings.RepoURL = DefaultRepoURL()
 	}
-	if GlobalSettings.RepoBranch == "" {
-		GlobalSettings.RepoBranch = DefaultRepoBranch()
-	}
 }
 
 // ShowSettingsDialog shows the settings dialog with repo path, etc.
 func ShowSettingsDialog(app *App, window fyne.Window) {
 	repoDirEntry := widget.NewEntry()
 	repoDirEntry.SetText(GlobalSettings.RepoDir)
-	repoDirEntry.SetPlaceHolder("e.g. /path/to/ruyi-repo/cache")
+	repoDirEntry.SetPlaceHolder("e.g. /path/to/packages-index")
 
 	repoURLEntry := widget.NewEntry()
 	repoURLEntry.SetText(GlobalSettings.RepoURL)
 	if GlobalSettings.RepoURL == "" {
 		repoURLEntry.SetText(DefaultRepoURL())
 	}
-	repoURLEntry.SetPlaceHolder("Optional, for initial clone")
-
-	repoBranchEntry := widget.NewEntry()
-	repoBranchEntry.SetText(GlobalSettings.RepoBranch)
-	repoBranchEntry.SetPlaceHolder("main")
+	repoURLEntry.SetPlaceHolder("Snapshot release base URL")
 
 	skipFlashCheck := widget.NewCheck("Skip actual flashing (download and unpack only)", func(checked bool) {
 		GlobalSettings.SkipFlash = checked
@@ -101,15 +92,11 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 			absDir = repoDir
 		}
 
-		// Check if directory exists, if not, we'll try to clone it later
+		// If the snapshot directory is missing, Step 1 will download it later.
 		GlobalSettings.RepoDir = absDir
 		GlobalSettings.RepoURL = repoURLEntry.Text
 		if GlobalSettings.RepoURL == "" {
 			GlobalSettings.RepoURL = DefaultRepoURL()
-		}
-		GlobalSettings.RepoBranch = repoBranchEntry.Text
-		if GlobalSettings.RepoBranch == "" {
-			GlobalSettings.RepoBranch = DefaultRepoBranch()
 		}
 		GlobalSettings.CacheDir = absDir
 		GlobalSettings.SkipFlash = skipFlashCheck.Checked
@@ -123,7 +110,6 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 	resetBtn := widget.NewButton("Reset", func() {
 		repoDirEntry.SetText(DefaultRepoDir())
 		repoURLEntry.SetText("")
-		repoBranchEntry.SetText("main")
 		skipFlashCheck.SetChecked(false)
 		fontScaleSlider.SetValue(1.0)
 		uiScaleSlider.SetValue(1.0)
@@ -139,12 +125,10 @@ func ShowSettingsDialog(app *App, window fyne.Window) {
 	})
 
 	repoCard := widget.NewCard("", "Provision repository", container.NewVBox(
-		widget.NewLabel("Repo directory (ruyi repo):"),
+		widget.NewLabel("Snapshot directory (packages-index):"),
 		container.NewBorder(nil, nil, nil, browseBtn, repoDirEntry),
-		widget.NewLabel("Repo URL (optional, for initial clone):"),
+		widget.NewLabel("Snapshot release base URL:"),
 		repoURLEntry,
-		widget.NewLabel("Branch:"),
-		repoBranchEntry,
 		skipFlashCheck,
 	))
 

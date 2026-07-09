@@ -10,7 +10,6 @@ import (
 type FlowOptions struct {
 	RepoDir       string
 	RepoURL       string
-	RepoBranch    string
 	CacheDir      string
 	TelemetryURL  string
 	SkipFlash     bool
@@ -33,14 +32,10 @@ type Selection struct {
 func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	repoDir := opts.RepoDir
 	repoURL := opts.RepoURL
-	branch := opts.RepoBranch
-	if branch == "" {
-		branch = "main"
-	}
 
 	// §2 Ensure repo
 	if repoURL != "" {
-		_, err := EnsureRepo(repoDir, repoURL, branch)
+		err := EnsureRepo(repoDir, repoURL)
 		if err != nil {
 			return fmt.Errorf("ensure repo: %w", err)
 		}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"ruyi-gui-provision/provision"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/theme"
@@ -64,13 +66,11 @@ func NewApp() *App {
 	return a
 }
 
-// DefaultRepoDir returns a sensible default repo path (e.g. ./cache or provision-flow-go/cache)
+// DefaultRepoDir returns a sensible default packages-index snapshot path.
 func DefaultRepoDir() string {
-	// Prefer provision-flow-go/cache if it exists
 	cwd, _ := os.Getwd()
 	candidates := []string{
-		filepath.Join(cwd, "..", "provision-flow-go", "cache"),
-		filepath.Join(cwd, "cache"),
+		filepath.Join(cwd, "packages-index"),
 		os.Getenv("RUYI_REPO_DIR"),
 	}
 	for _, p := range candidates {
@@ -102,21 +102,9 @@ func GetCacheDirInfo() string {
 	return fmt.Sprintf("Cache: %s\nSource: %s", repoDir, repoURL)
 }
 
-// DefaultRepoURL returns the default packages-index repository URL
+// DefaultRepoURL returns the default packages-index snapshot release base URL.
 func DefaultRepoURL() string {
-	return "https://github.com/ruyisdk/packages-index"
-}
-
-// DefaultRepoURLs returns all mirror URLs to try (for fallback)
-func DefaultRepoURLs() []string {
-	return []string{
-		"https://github.com/ruyisdk/packages-index",
-	}
-}
-
-// DefaultRepoBranch returns the default branch to clone
-func DefaultRepoBranch() string {
-	return "main"
+	return provision.DefaultSnapshotBaseURL
 }
 
 func (a *App) applySettings(variant fyne.ThemeVariant) {
