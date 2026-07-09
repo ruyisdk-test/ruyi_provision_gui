@@ -150,6 +150,23 @@ func RunFlowWithSelection(opts *FlowOptions, sel *Selection) error {
 	// §12 flash
 	proceedFlash := !opts.SkipFlash && len(pkgStrats) > 0
 	if proceedFlash {
+		requiredParts := map[string]bool{}
+		for _, ps := range pkgStrats {
+			installRoot := GlobalBlobInstallRoot(opts.CacheDir, ps.pkg.NameForInstallation())
+			imgPaths := MakePkgPartMap(installRoot, ps.pkg.Provisionable.PartitionMap)
+			var partList []string
+			for part := range imgPaths {
+				partList = append(partList, part)
+			}
+			sort.Strings(partList)
+			for _, part := range ps.str.NeedHostBlkdevs(partList) {
+				requiredParts[part] = true
+			}
+		}
+		if err := ValidateFlashTargets(opts.HostBlkdevMap, sortedRequiredParts(requiredParts)); err != nil {
+			return fmt.Errorf("pre-flash safety check: %w", err)
+		}
+
 		for _, ps := range pkgStrats {
 			installRoot := GlobalBlobInstallRoot(opts.CacheDir, ps.pkg.NameForInstallation())
 			imgPaths := MakePkgPartMap(installRoot, ps.pkg.Provisionable.PartitionMap)
